@@ -113,6 +113,30 @@ understanding **how the data was generated**.
 - Feature engineering based on how the data was generated, plus leakage awareness
   (synthetic test rows)
 
+## EDA findings
+
+The full analysis is in [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb). It follows Seltman's four types of
+EDA (univariate and multivariate, each non-graphical and graphical), the NIST/SEMATECH e-Handbook (it opens
+with ranked questions and uses the 4-plot, bihistograms and confirmatory tests), and the EDA module of the
+Applied AI Course.
+
+| Question | What the data says |
+|---|---|
+| Is it clean? | Yes: no missing values, duplicates or constant columns. All features are floats with 4 decimals |
+| Target balance | 10.05% positive (20,098 of 200,000), so use ROC AUC with stratified K-fold |
+| Feature shape | Symmetric but **lighter-tailed than Gaussian** (negative excess kurtosis in 199 of 200 features); very few outliers; some features have a floor where values pile up (e.g. `var_81` ≈ 9.2) |
+| Row order / leakage | None: flat run-sequence plots, lag-1 autocorrelation at chance level |
+| Signal per feature | Weak: best univariate AUC 0.567 (`var_81`), max Cohen's d ≈ 0.26. 155 of 200 features have AUC > 0.51 |
+| Feature correlation | Practically none: max \|r\| = 0.0098 across all 19,900 pairs (Pearson and Spearman); PCA needs 179 of 200 components for 90% variance |
+| Train vs test | Same distribution (median KS statistic 0.003) |
+| Synthetic test rows | Exactly **100,000** of the 200,000 test rows have no value unique in its column, so they are synthetic |
+| Value frequency | Rows holding a value that is unique in its column are more often positive (in 148 of 200 features) |
+
+<p align="center">
+  <img src="reports/figures/02_pdf_by_target.png" width="85%" alt="Class-conditional densities of the 12 strongest features"><br>
+  <img src="reports/figures/06_four_plot_top_feature.png" width="70%" alt="NIST 4-plot for var_81">
+</p>
+
 ## 5. Results
 
 | Model | CV AUC | Public LB | Private LB |

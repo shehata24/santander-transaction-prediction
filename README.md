@@ -137,6 +137,8 @@ Applied AI Course.
   <img src="reports/figures/06_four_plot_top_feature.png" width="70%" alt="NIST 4-plot for var_81">
 </p>
 
+How the 1st-place team used these findings: [docs/first_place_solution_analysis.md](docs/first_place_solution_analysis.md).
+
 ## 5. Results
 
 | Model | CV AUC | Public LB | Private LB |

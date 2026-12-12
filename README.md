@@ -5,8 +5,8 @@ Binary classification on Kaggle's
 competition: predict which customers will make a specific transaction in the
 future, regardless of the amount of money involved.
 
-> **Status:** 🚧 Work in progress. Steps 1–2 are done (best so far 0.9214 CV AUC);
-> augmentation and the per-feature neural network are being added, then the course paper is finalized.
+> **Status:** modelling complete. Final model: rank blend of an augmented count-feature LightGBM and a per-feature
+> neural network, **0.9243 out-of-fold AUC** (raw-feature baseline 0.8991). Not yet submitted to Kaggle.
 
 ### Course requirements: where each one is covered
 
@@ -14,7 +14,7 @@ future, regardless of the amount of money involved.
 |---|---|
 | 1a. Data exploration and visualization | [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb) |
 | 1b. Data preprocessing | [`notebooks/02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb) |
-| 1c. At least 3 models, each trained ≥3 times with different features/parameters | [`notebooks/05_model_comparison.ipynb`](notebooks/05_model_comparison.ipynb): logistic regression ×4, Gaussian Naive Bayes ×3, LightGBM ×7 (trained in [`03_baselines`](notebooks/03_baselines.ipynb) and [`04_count_features`](notebooks/04_count_features.ipynb)); further runs in [`06_augmentation`](notebooks/06_augmentation.ipynb) and [`07_per_feature_nn`](notebooks/07_per_feature_nn.ipynb) |
+| 1c. At least 3 models, each trained ≥3 times with different features/parameters | 4 model families, 19 runs: logistic regression ×4 and Gaussian Naive Bayes ×3 ([`05_model_comparison`](notebooks/05_model_comparison.ipynb)), LightGBM ×9 ([`03_baselines`](notebooks/03_baselines.ipynb), [`04_count_features`](notebooks/04_count_features.ipynb), [`06_augmentation`](notebooks/06_augmentation.ipynb)), per-feature neural network ×3 ([`07_per_feature_nn`](notebooks/07_per_feature_nn.ipynb)) |
 | 2. Paper (Abstract → References) | [`paper/main.tex`](paper/main.tex), IEEE conference format |
 
 **Run order:** `01` → `07`. Each notebook explains every step in markdown cells. Notebooks `05`–`07` reuse the
@@ -153,17 +153,20 @@ How the 1st-place team used these findings: [docs/first_place_solution_analysis.
 
 ## 5. Results
 
-All scores are out-of-fold ROC AUC from the same stratified 5-fold CV (seed 42). See
-[`notebooks/03_baselines.ipynb`](notebooks/03_baselines.ipynb).
+All scores are out-of-fold ROC AUC from the same stratified 5-fold CV (seed 42). The full table of all 19 runs is in
+[`05_model_comparison`](notebooks/05_model_comparison.ipynb) and in the paper. None has been submitted to Kaggle yet.
 
-| Model | Features | CV AUC | Public LB | Private LB |
-|---|---|---|---|---|
-| Logistic regression (standardized) | 200 raw | 0.8595 | not submitted | not submitted |
-| Gaussian Naive Bayes | 200 raw | 0.8884 | not submitted | not submitted |
-| LightGBM, 31 leaves | 200 raw | 0.8940 | not submitted | not submitted |
-| LightGBM, 3 leaves | 200 raw | 0.8991 | not submitted | not submitted |
-| LightGBM, 3 leaves | raw + 200 counts | 0.9093 | not submitted | not submitted |
-| **LightGBM, 3 leaves** | raw + 200 counts + 200 not-unique | **0.9214** | not submitted | not submitted |
+| Model | Features | CV AUC |
+|---|---|---|
+| Logistic regression (standardized) | 200 raw | 0.8595 |
+| Gaussian Naive Bayes | 200 raw | 0.8884 |
+| Per-feature neural network | 200 raw | 0.8982 |
+| LightGBM, 3 leaves | 200 raw | 0.8991 |
+| LightGBM, 3 leaves | raw + counts | 0.9093 |
+| LightGBM, 3 leaves | raw + counts + not-unique | 0.9214 |
+| LightGBM, 3 leaves + within-class shuffle augmentation | raw + counts + not-unique | 0.9227 |
+| Per-feature neural network + in-batch shuffle | raw + uniqueness + not-unique | 0.9227 |
+| **Blend: 50/50 rank average of the two above** | | **0.9243** |
 
 Shallow trees beat deep trees on all 5 folds, which confirms that feature interactions carry no useful signal
 here.
@@ -223,7 +226,7 @@ To compile the paper you need a LaTeX distribution with the IEEE template (`texl
 upload `paper/` to Overleaf:
 
 ```bash
-cd paper && python make_results_macros.py && latexmk -pdf main.tex
+cd paper && latexmk -pdf main.tex
 ```
 
 ## Acknowledgements

@@ -61,10 +61,14 @@ def shuffle_within_class(xb: torch.Tensor, yb: torch.Tensor, generator: torch.Ge
     return out
 
 
-def nn_fit_predict(n_features: int, augment: bool = False, epochs: int = 40, patience: int = 4,
-                   batch_size: int = 1024, lr: float = 2e-3, seed: int = 0, threads: int = 12, **net_kwargs):
+def nn_fit_predict(n_features: int, augment: bool = False, epochs: int = 60, patience: int = 5,
+                   batch_size: int = 256, lr: float = 2e-3, seed: int = 0, threads: int = 12, **net_kwargs):
     """fit_predict for src.cv.run_cv. Scaling is fitted on the fold's training rows only; early stopping on
-    validation AUC restores the best epoch."""
+    validation AUC restores the best epoch.
+
+    Defaults come from a check on a 40k-row subset of the real data: batch 256 reached 0.889 AUC (Naive Bayes:
+    0.883) while batch 1024 reached only 0.829 in the same 40 epochs, and both were still improving at epoch 40.
+    """
     torch.set_num_threads(threads)
 
     def fit_predict(X_tr, y_tr, X_va, y_va, X_te):

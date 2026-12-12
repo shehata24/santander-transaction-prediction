@@ -5,8 +5,20 @@ Binary classification on Kaggle's
 competition: predict which customers will make a specific transaction in the
 future, regardless of the amount of money involved.
 
-> **Status:** 🚧 Work in progress. The sections below describe the problem, the data
-> and the targets I'm working toward. Results will be filled in as the project moves along.
+> **Status:** 🚧 Work in progress. Steps 1–2 are done (best so far 0.9214 CV AUC);
+> augmentation and the per-feature neural network are being added, then the course paper is finalized.
+
+### Course requirements: where each one is covered
+
+| Requirement | Where |
+|---|---|
+| 1a. Data exploration and visualization | [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb) |
+| 1b. Data preprocessing | [`notebooks/02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb) |
+| 1c. At least 3 models, each trained ≥3 times with different features/parameters | [`notebooks/05_model_comparison.ipynb`](notebooks/05_model_comparison.ipynb): logistic regression ×4, Gaussian Naive Bayes ×3, LightGBM ×7 (trained in [`03_baselines`](notebooks/03_baselines.ipynb) and [`04_count_features`](notebooks/04_count_features.ipynb)); further runs in [`06_augmentation`](notebooks/06_augmentation.ipynb) and [`07_per_feature_nn`](notebooks/07_per_feature_nn.ipynb) |
+| 2. Paper (Abstract → References) | [`paper/main.tex`](paper/main.tex), IEEE conference format |
+
+**Run order:** `01` → `07`. Each notebook explains every step in markdown cells. Notebooks `05`–`07` reuse the
+out-of-fold predictions that `03` and `04` save to `artifacts/`.
 
 ---
 
@@ -142,17 +154,27 @@ How the 1st-place team used these findings: [docs/first_place_solution_analysis.
 ## 5. Results
 
 All scores are out-of-fold ROC AUC from the same stratified 5-fold CV (seed 42). See
-[`notebooks/02_baselines.ipynb`](notebooks/02_baselines.ipynb).
+[`notebooks/03_baselines.ipynb`](notebooks/03_baselines.ipynb).
 
 | Model | Features | CV AUC | Public LB | Private LB |
 |---|---|---|---|---|
 | Logistic regression (standardized) | 200 raw | 0.8595 | not submitted | not submitted |
 | Gaussian Naive Bayes | 200 raw | 0.8884 | not submitted | not submitted |
 | LightGBM, 31 leaves | 200 raw | 0.8940 | not submitted | not submitted |
-| **LightGBM, 3 leaves** | 200 raw | **0.8991** | not submitted | not submitted |
+| LightGBM, 3 leaves | 200 raw | 0.8991 | not submitted | not submitted |
+| LightGBM, 3 leaves | raw + 200 counts | 0.9093 | not submitted | not submitted |
+| **LightGBM, 3 leaves** | raw + 200 counts + 200 not-unique | **0.9214** | not submitted | not submitted |
 
 Shallow trees beat deep trees on all 5 folds, which confirms that feature interactions carry no useful signal
 here.
+
+**Step 2, value-count features** ([`notebooks/04_count_features.ipynb`](notebooks/04_count_features.ipynb)):
++0.022 AUC over the baseline. Most of the gain comes from splitting each feature into "unique" vs "repeated" values.
+The counts must be computed on **train + the real test rows only**. Counts from train alone score 0.008 lower.
+Including the synthetic rows scores the same in CV but cuts the share of unique values in the real test rows from
+18% to 7%, a train/test mismatch that CV cannot see.
+
+<p align="center"><img src="reports/figures/17_count_feature_experiments.png" width="80%" alt="Count-feature experiments vs the baseline"></p>
 
 <p align="center"><img src="reports/figures/16_baseline_roc_and_folds.png" width="85%" alt="Baseline ROC curves and per-fold AUC"></p>
 
@@ -161,9 +183,14 @@ here.
 ```
 santander-transaction-prediction/
 ├── data/              # raw Kaggle CSVs (git-ignored, see below)
-├── notebooks/         # EDA and experiments
-├── src/               # reusable code (features, training, CV)
-├── reports/figures/   # plots for the write-up
+├── notebooks/         # 01_eda … 07_per_feature_nn, run in order
+├── src/               # data loading, CV, features, augmentation, models, NN
+├── tests/             # unit tests (pytest)
+├── reports/           # result tables (CSV) and figures/
+├── paper/             # IEEE LaTeX paper (main.tex, references.bib)
+├── docs/              # analysis of the 1st-place solution
+├── artifacts/         # saved out-of-fold/test predictions (git-ignored)
+├── submissions/       # Kaggle submission files (git-ignored)
 ├── requirements.txt
 └── README.md
 ```
@@ -187,7 +214,16 @@ unzip data/santander-customer-transaction-prediction.zip -d data/
 ```bash
 python -m venv .venv
 source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU build of PyTorch
 pip install -r requirements.txt
+python -m pytest            # 22 unit tests
+```
+
+To compile the paper you need a LaTeX distribution with the IEEE template (`texlive-publishers` on Ubuntu), or
+upload `paper/` to Overleaf:
+
+```bash
+cd paper && python make_results_macros.py && latexmk -pdf main.tex
 ```
 
 ## Acknowledgements

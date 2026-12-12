@@ -1,0 +1,15 @@
+run,family,features,parameters,OOF AUC,fold AUC std
+LR-1,Logistic regression,raw,"standardized, C=1",0.8594915721405264,0.0023791144349494223
+LR-2,Logistic regression,raw,"standardized, C=0.01",0.8594964818800923,0.0023805498285722156
+LR-3,Logistic regression,raw,"quantile-normalized, C=1",0.8582998855297208,0.0022475499063549917
+LR-4,Logistic regression,raw + unique flags + log counts,"standardized, C=1",0.8668419254883873,0.0019939725294875186
+NB-1,Gaussian Naive Bayes,raw,none,0.8883795421600149,0.0032557700183996154
+NB-2,Gaussian Naive Bayes,raw,quantile-normalized,0.8879152716883877,0.0030975505506930182
+NB-3,Gaussian Naive Bayes,raw + log counts,quantile-normalized,0.8678457230148476,0.0025387553283794627
+GBM-1,LightGBM,raw,"learning rate 0.05, 31 leaves, early stopping",0.8940322717402917,0.0019444815063930346
+GBM-2,LightGBM,raw,"learning rate 0.05, 3 leaves, early stopping",0.899080981938045,0.0020933544960997645
+GBM-3,LightGBM,raw + counts,"learning rate 0.05, 3 leaves, early stopping",0.9093397477926526,0.001994493059212695
+GBM-4,LightGBM,raw + counts + not-unique,"learning rate 0.05, 3 leaves, early stopping",0.9213844729003889,0.0024612649953450246
+GBM-5,LightGBM,raw + counts + not-unique,"learning rate 0.05, 7 leaves, early stopping",0.9199625755931321,0.0023124436619798984
+GBM-6,LightGBM,raw + counts + not-unique (counts on train only),"learning rate 0.05, 3 leaves, early stopping",0.9133693258250192,0.0016438856127106115
+GBM-7,LightGBM,raw + counts + not-unique (counts incl. synthetic rows),"learning rate 0.05, 3 leaves, early stopping",0.9212351935300688,0.0022582354481203164

@@ -7,3 +7,4 @@ seaborn
 jupyter
 kaggle
 pytest
+torch  # CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu

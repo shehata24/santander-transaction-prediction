@@ -141,9 +141,20 @@ How the 1st-place team used these findings: [docs/first_place_solution_analysis.
 
 ## 5. Results
 
-| Model | CV AUC | Public LB | Private LB |
-|---|---|---|---|
-| _to be filled in_ | | | |
+All scores are out-of-fold ROC AUC from the same stratified 5-fold CV (seed 42). See
+[`notebooks/02_baselines.ipynb`](notebooks/02_baselines.ipynb).
+
+| Model | Features | CV AUC | Public LB | Private LB |
+|---|---|---|---|---|
+| Logistic regression (standardized) | 200 raw | 0.8595 | not submitted | not submitted |
+| Gaussian Naive Bayes | 200 raw | 0.8884 | not submitted | not submitted |
+| LightGBM, 31 leaves | 200 raw | 0.8940 | not submitted | not submitted |
+| **LightGBM, 3 leaves** | 200 raw | **0.8991** | not submitted | not submitted |
+
+Shallow trees beat deep trees on all 5 folds, which confirms that feature interactions carry no useful signal
+here.
+
+<p align="center"><img src="reports/figures/16_baseline_roc_and_folds.png" width="85%" alt="Baseline ROC curves and per-fold AUC"></p>
 
 ## 6. Project structure
 

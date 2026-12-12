@@ -24,3 +24,6 @@ catboost_info/
 
 # Claude Code local state (worktrees)
 .claude/
+
+# Saved OOF / test predictions
+artifacts/

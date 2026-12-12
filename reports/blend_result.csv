@@ -1,0 +1,5 @@
+,0
+best LightGBM,A2_shuffle_4x_pos_1x_neg
+best NN,NN-3_raw+uniqueness+shuffle
+NN weight,0.5
+blend OOF AUC,0.9243254099425937

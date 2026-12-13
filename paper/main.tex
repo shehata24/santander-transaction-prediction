@@ -10,8 +10,20 @@
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta}
 \usepackage[hidelinks]{hyperref}
+\usepackage{placeins}            % \FloatBarrier: keep all figures before the conclusion
 
 \graphicspath{{figures/}}
+
+% Let more floats share a page, so the figures stay next to the text that discusses them
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{3}
+\setcounter{totalnumber}{5}
 
 \begin{document}
 
@@ -20,15 +32,15 @@
 \author{
 \IEEEauthorblockN{Mohamed Shehata}
 \IEEEauthorblockA{\textit{[Department]} \\
-\textit{[University]}\\
-[City, Country] \\
-[email]}
+\textit{[University]} \\
+{[City, Country]} \\
+{[email]}}
 \and
 \IEEEauthorblockN{Ziad Magdi}
 \IEEEauthorblockA{\textit{[Department]} \\
-\textit{[University]}\\
-[City, Country] \\
-[email]}
+\textit{[University]} \\
+{[City, Country]} \\
+{[email]}}
 }
 
 \maketitle
@@ -242,13 +254,13 @@ Real / synthetic rows & 200,000 / 0 & 100,000 / 100,000 \\
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\includegraphics[width=\columnwidth]{02_pdf_by_target.png}
+\includegraphics[width=0.85\textwidth]{02_pdf_by_target.png}
 \caption{Class-conditional densities of the 12 most predictive features: the classes overlap heavily and differ in local
 bumps and shoulders as well as in location.}
 \label{fig:pdf}
-\end{figure}
+\end{figure*}
 
 \subsection{Evaluation Metrics}
 
@@ -309,12 +321,12 @@ Family & Run & Features & Parameters & OOF AUC & Fold std \\
 \end{tabular}
 \end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\includegraphics[width=\columnwidth]{20_all_runs.png}
+\includegraphics[width=0.75\textwidth]{20_all_runs.png}
 \caption{Logistic regression, Naive Bayes and LightGBM runs before augmentation (bars: $\pm 1$ fold standard deviation).}
 \label{fig:allruns}
-\end{figure}
+\end{figure*}
 
 \textbf{Baselines on raw features.} Naive Bayes outperforms logistic regression by 0.029 AUC despite being simpler: its
 independence assumption is nearly true here, and it models each feature's class-conditional distribution, whereas
@@ -329,12 +341,12 @@ a fold standard deviation of about 0.002), and 7-leaf trees lose to 3-leaf trees
 engineered features. Trees that can barely model interactions win, direct evidence that the signal is a sum of
 per-feature effects (Fig.~\ref{fig:baselines}).
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\includegraphics[width=\columnwidth]{16_baseline_roc_and_folds.png}
+\includegraphics[width=0.9\textwidth]{16_baseline_roc_and_folds.png}
 \caption{Raw-feature baselines: out-of-fold ROC curves (left) and per-fold AUC (right).}
 \label{fig:baselines}
-\end{figure}
+\end{figure*}
 
 \textbf{Value-frequency features.} Adding the counts improves LightGBM from 0.899 to 0.909, and adding the not-unique
 features raises it to 0.921 (+0.022, better on every fold). The same information helps the network by a similar amount
@@ -345,12 +357,12 @@ not-unique group carries 61\% of the total gain, the raw values 38\%, and the co
 mainly uses whether a value is unique, together with the raw value restricted to repeated values: the two effects found in
 the EDA.
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\includegraphics[width=\columnwidth]{18_count_feature_importance.png}
+\includegraphics[width=0.9\textwidth]{18_count_feature_importance.png}
 \caption{Gain importance of GBM-4, by feature group (left) and for the top 20 features (right).}
 \label{fig:importance}
-\end{figure}
+\end{figure*}
 
 \textbf{Augmentation.} Within-class shuffling improves LightGBM on all five folds (GBM-8: +0.0010; GBM-9: +0.0014 over
 GBM-4) and the network by +0.0008 (NN-3 vs.\ NN-2), see Fig.~\ref{fig:aug}. The gains are small but consistent, and they
@@ -406,6 +418,7 @@ train $\cup$ real test (GBM-4) & \textbf{0.9214} & 18.3\% & 18.3\% \\
 \end{table}
 
 % =====================================================================
+\FloatBarrier
 \section{Conclusion and Future Work}
 
 We studied customer transaction prediction on anonymized banking data as a complete data-mining pipeline. The EDA showed

@@ -1,0 +1,82 @@
+""""Long" (unpivoted) LightGBM, the core model of the 2nd- and 4th-place Santander solutions.
+
+The wide table (customers x 200 features) is unpivoted into one row per (customer, feature):
+
+    value    the feature's value, standardized per feature and sign-flipped so that larger always means
+             "more likely positive" (flip decided by the feature's AUC on the training rows)
+    count    how often that value occurs in its column (train + real test)
+    feature  the feature's index, as a categorical column
+
+One LightGBM learns P(target | value, count, feature) from all 200 x n rows. Because every row holds a single
+feature, the trees cannot learn spurious interactions *between* features: the model is forced into the
+per-feature structure the EDA found. The per-customer score combines the 200 per-feature predictions as a
+product of odds, i.e. the sum of their logits (the Naive Bayes combination rule for conditionally independent
+features).
+"""
+from __future__ import annotations
+
+import lightgbm as lgb
+import numpy as np
+from sklearn.metrics import roc_auc_score
+
+EPS = 1e-6
+
+
+def fit_orientation(X_raw: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-feature mean, std and sign (+1 or -1) from training rows; sign = -1 if the feature's AUC < 0.5."""
+    mean = X_raw.mean(axis=0)
+    std = X_raw.std(axis=0) + EPS
+    sign = np.array([1.0 if roc_auc_score(y, X_raw[:, k]) >= 0.5 else -1.0 for k in range(X_raw.shape[1])])
+    return mean.astype(np.float32), std.astype(np.float32), sign.astype(np.float32)
+
+
+def to_long(X_raw: np.ndarray, counts: np.ndarray, mean, std, sign) -> np.ndarray:
+    """(n, F) wide arrays -> (n*F, 3) long matrix [value, count, feature]; row i*F + k is customer i, feature k."""
+    n, F = X_raw.shape
+    value = ((X_raw - mean) / std * sign).astype(np.float32)
+    feature = np.broadcast_to(np.arange(F, dtype=np.float32), (n, F))
+    return np.column_stack([value.reshape(-1), counts.astype(np.float32).reshape(-1), feature.reshape(-1)])
+
+
+def aggregate(long_pred: np.ndarray, n_features: int) -> np.ndarray:
+    """Per-customer score: sum over features of logit(p) (= log of the product of odds)."""
+    p = np.clip(long_pred.reshape(-1, n_features), EPS, 1 - EPS)
+    return np.log(p / (1 - p)).sum(axis=1)
+
+
+def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 20_000, patience: int = 200,
+                         eval_every: int = 1):
+    """fit_predict for src.cv.run_cv. Inputs are wide [raw | counts] matrices (n, 2F).
+
+    Early stopping uses the *aggregated* per-customer validation AUC, the quantity that matters, not the
+    per-row AUC (which is only ~0.53 because a single feature says little).
+    """
+    F = n_features
+
+    def fit_predict(X_tr, y_tr, X_va, y_va, X_te):
+        raw_tr, cnt_tr = X_tr[:, :F], X_tr[:, F:2 * F]
+        mean, std, sign = fit_orientation(raw_tr, y_tr)
+        L_tr = to_long(raw_tr, cnt_tr, mean, std, sign)
+        L_va = to_long(X_va[:, :F], X_va[:, F:2 * F], mean, std, sign)
+        y_long_tr = np.repeat(np.asarray(y_tr, dtype=np.float32), F)
+        y_long_va = np.repeat(np.asarray(y_va, dtype=np.float32), F)
+
+        dtr = lgb.Dataset(L_tr, y_long_tr, categorical_feature=[2], free_raw_data=True)
+        dva = lgb.Dataset(L_va, y_long_va, categorical_feature=[2], reference=dtr)
+
+        def agg_auc(preds, data):
+            return "agg_auc", roc_auc_score(y_va, aggregate(preds, F)), True
+
+        booster = lgb.train({**params, "metric": "None"}, dtr, num_boost_round, valid_sets=[dva],
+                            feval=agg_auc,
+                            callbacks=[lgb.early_stopping(patience, verbose=False)])
+        it = booster.best_iteration
+        va_score = aggregate(booster.predict(L_va, num_iteration=it), F)
+        te_score = np.zeros(len(X_te))
+        for i in range(0, len(X_te), 20_000):                    # predict test in chunks to bound memory
+            part = X_te[i:i + 20_000]
+            te_score[i:i + 20_000] = aggregate(
+                booster.predict(to_long(part[:, :F], part[:, F:2 * F], mean, std, sign), num_iteration=it), F)
+        return va_score, te_score, {"trees": it, "flipped": int((sign < 0).sum())}
+
+    return fit_predict

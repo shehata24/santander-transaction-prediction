@@ -20,11 +20,21 @@ from torch import nn
 
 
 class PerFeatureNet(nn.Module):
-    def __init__(self, n_features: int, n_inputs: int, id_dim: int = 8, hidden: int = 64, dropout: float = 0.1):
+    """Shared per-feature network. `periodic > 0` adds periodic embeddings of every input (Gorishniy et al., 2022):
+    each value x also enters as sin(2*pi*w*x) and cos(2*pi*w*x) for `periodic` learned frequencies w per feature and
+    input, which makes sharp, local shapes (floors, spikes) much easier to represent than with x alone."""
+
+    def __init__(self, n_features: int, n_inputs: int, id_dim: int = 8, hidden: int = 64, dropout: float = 0.1,
+                 periodic: int = 0, periodic_sigma: float = 0.5):
         super().__init__()
         self.feature_id = nn.Embedding(n_features, id_dim)
+        self.periodic = periodic
+        width = n_inputs + id_dim
+        if periodic:
+            self.freq = nn.Parameter(torch.randn(n_features, n_inputs, periodic) * periodic_sigma)
+            width += 2 * n_inputs * periodic
         self.shared = nn.Sequential(
-            nn.Linear(n_inputs + id_dim, hidden), nn.ReLU(), nn.Dropout(dropout),
+            nn.Linear(width, hidden), nn.ReLU(), nn.Dropout(dropout),
             nn.Linear(hidden, hidden // 2), nn.ReLU(),
             nn.Linear(hidden // 2, 1),
         )
@@ -32,8 +42,11 @@ class PerFeatureNet(nn.Module):
 
     def per_feature_scores(self, x: torch.Tensor) -> torch.Tensor:
         """x: (batch, n_features, n_inputs) -> (batch, n_features) per-feature contributions to the logit."""
-        ids = self.feature_id.weight.unsqueeze(0).expand(x.shape[0], -1, -1)
-        return self.shared(torch.cat([x, ids], dim=-1)).squeeze(-1)
+        parts = [x, self.feature_id.weight.unsqueeze(0).expand(x.shape[0], -1, -1)]
+        if self.periodic:
+            angle = 2 * torch.pi * x.unsqueeze(-1) * self.freq                  # (batch, F, n_inputs, periodic)
+            parts += [torch.sin(angle).flatten(2), torch.cos(angle).flatten(2)]
+        return self.shared(torch.cat(parts, dim=-1)).squeeze(-1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.per_feature_scores(x).sum(dim=1) + self.bias
@@ -63,9 +76,13 @@ def shuffle_within_class(xb: torch.Tensor, yb: torch.Tensor, generator: torch.Ge
 
 def nn_fit_predict(n_features: int, augment: bool = False, epochs: int = 60, patience: int = 5,
                    batch_size: int = 256, lr: float = 2e-3, seed: int = 0, threads: int = 12,
-                   device: str = "auto", **net_kwargs):
+                   device: str = "auto", schedule: str = "plateau", **net_kwargs):
     """fit_predict for src.cv.run_cv. Scaling is fitted on the fold's training rows only; early stopping on
     validation AUC restores the best epoch. `device="auto"` uses a CUDA GPU when one is available.
+
+    schedule="plateau": Adam at `lr`, halved when validation AUC stalls, early stopping with `patience`.
+    schedule="onecycle": the 1st-place recipe, a one-cycle learning rate peaking at `lr` over exactly `epochs`
+    epochs (no early stop); the best epoch by validation AUC is kept.
 
     Defaults come from a check on a 40k-row subset of the real data: batch 256 reached 0.889 AUC (Naive Bayes:
     0.883) while batch 1024 reached only 0.829 in the same 40 epochs, and both were still improving at epoch 40.
@@ -84,7 +101,11 @@ def nn_fit_predict(n_features: int, augment: bool = False, epochs: int = 60, pat
 
         model = PerFeatureNet(n_features, t_tr.shape[2], **net_kwargs).to(dev)
         opt = torch.optim.Adam(model.parameters(), lr=lr)
-        sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode="max", factor=0.5, patience=1)
+        steps = (len(t_tr) + batch_size - 1) // batch_size
+        if schedule == "onecycle":
+            sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, epochs=epochs, steps_per_epoch=steps)
+        else:
+            sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode="max", factor=0.5, patience=1)
         loss_fn = nn.BCEWithLogitsLoss()
 
         def predict(t):
@@ -104,13 +125,16 @@ def nn_fit_predict(n_features: int, augment: bool = False, epochs: int = 60, pat
                 opt.zero_grad()
                 loss_fn(model(xb), yb).backward()
                 opt.step()
+                if schedule == "onecycle":
+                    sched.step()
             auc = roc_auc_score(y_va, predict(t_va))
-            sched.step(auc)
+            if schedule != "onecycle":
+                sched.step(auc)
             if auc > best_auc:
                 best_auc, best_state, best_epoch, waited = auc, copy.deepcopy(model.state_dict()), epoch + 1, 0
             else:
                 waited += 1
-                if waited >= patience:
+                if schedule != "onecycle" and waited >= patience:
                     break
         model.load_state_dict(best_state)
         return predict(t_va), predict(t_te), {"epochs": best_epoch}

@@ -43,10 +43,15 @@ def to_long(X_raw: np.ndarray, extras: np.ndarray, mean, std, sign) -> np.ndarra
     return np.column_stack([value.reshape(-1), *blocks, feature.reshape(-1)])
 
 
+def per_feature_logits(long_pred: np.ndarray, n_features: int) -> np.ndarray:
+    """(n*F,) per-row probabilities -> (n, F) per-feature log-odds."""
+    p = np.clip(long_pred.reshape(-1, n_features), EPS, 1 - EPS)
+    return np.log(p / (1 - p))
+
+
 def aggregate(long_pred: np.ndarray, n_features: int) -> np.ndarray:
     """Per-customer score: sum over features of logit(p) (= log of the product of odds)."""
-    p = np.clip(long_pred.reshape(-1, n_features), EPS, 1 - EPS)
-    return np.log(p / (1 - p)).sum(axis=1)
+    return per_feature_logits(long_pred, n_features).sum(axis=1)
 
 
 def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 20_000, patience: int = 200,
@@ -89,10 +94,12 @@ def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
 
 
 def long_xgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 20_000, patience: int = 200,
-                         device: str = "cpu"):
+                         device: str = "cpu", per_feature: list | None = None):
     """Same model with XGBoost, which runs on a GPU (`device="cuda"`); the pip LightGBM build is CPU-only.
 
     The feature id is a native categorical column. Early stopping again uses the aggregated validation AUC.
+    If `per_feature` is a list, each fold appends {"va": (n_va, F), "te": (n_te, F)} float16 per-feature
+    log-odds, so the 200 terms can later be combined with learned weights instead of a plain sum.
     """
     import xgboost as xgb
 
@@ -123,11 +130,15 @@ def long_xgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
         def predict(L):
             return booster.predict(xgb.DMatrix(L, feature_types=types, enable_categorical=True), iteration_range=rng)
 
-        va_score = aggregate(predict(L_va), F)
-        te_score = np.zeros(len(X_te))
+        va_terms = per_feature_logits(predict(L_va), F)
+        te_terms = np.zeros((len(X_te), F), dtype=np.float32)
         for i in range(0, len(X_te), 20_000):
             part = X_te[i:i + 20_000]
-            te_score[i:i + 20_000] = aggregate(predict(to_long(part[:, :F], part[:, F:], mean, std, sign)), F)
-        return va_score, te_score, {"trees": booster.best_iteration + 1, "flipped": int((sign < 0).sum())}
+            te_terms[i:i + 20_000] = per_feature_logits(
+                predict(to_long(part[:, :F], part[:, F:], mean, std, sign)), F)
+        if per_feature is not None:
+            per_feature.append({"va": va_terms.astype(np.float16), "te": te_terms.astype(np.float16)})
+        return (va_terms.sum(axis=1), te_terms.sum(axis=1),
+                {"trees": booster.best_iteration + 1, "flipped": int((sign < 0).sum())})
 
     return fit_predict

@@ -43,3 +43,16 @@ def test_long_model_learns_additive_signal():
     # Bayes-optimal AUC here: 3 features shifted by 0.6 SD -> Phi(0.6 * sqrt(3) / sqrt(2)) ~ 0.77
     assert res.oof_auc > 0.74
     assert all(info["flipped"] >= 1 for info in res.fold_info)   # feature 1 is negatively related
+
+
+def test_long_xgb_learns_additive_signal():
+    from src.long_model import long_xgb_fit_predict
+    rng = np.random.default_rng(1)
+    n, F = 3000, 5
+    y = (rng.random(n) < 0.2).astype(int)
+    X = rng.normal(size=(n, F)) + 0.6 * y[:, None] * np.array([1, -1, 1, 0, 0])
+    Xw = np.hstack([X, np.ones((n, F))])
+    params = {"eta": 0.1, "max_depth": 3, "min_child_weight": 5, "nthread": 2, "seed": 0}
+    res = run_cv("long_xgb", long_xgb_fit_predict(F, params, num_boost_round=300, patience=30), Xw, y, Xw[:10],
+                 make_folds(y, 3), verbose=False)
+    assert res.oof_auc > 0.74                                    # Bayes-optimal ~0.77, as above

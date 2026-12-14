@@ -80,3 +80,48 @@ def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
         return va_score, te_score, {"trees": it, "flipped": int((sign < 0).sum())}
 
     return fit_predict
+
+
+def long_xgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 20_000, patience: int = 200,
+                         device: str = "cpu"):
+    """Same model with XGBoost, which runs on a GPU (`device="cuda"`); the pip LightGBM build is CPU-only.
+
+    The feature id is a native categorical column. Early stopping again uses the aggregated validation AUC.
+    """
+    import xgboost as xgb
+
+    F = n_features
+    types = ["q", "q", "c"]
+
+    def fit_predict(X_tr, y_tr, X_va, y_va, X_te):
+        raw_tr, cnt_tr = X_tr[:, :F], X_tr[:, F:2 * F]
+        mean, std, sign = fit_orientation(raw_tr, y_tr)
+        L_tr = to_long(raw_tr, cnt_tr, mean, std, sign)
+        L_va = to_long(X_va[:, :F], X_va[:, F:2 * F], mean, std, sign)
+        dtr = xgb.QuantileDMatrix(L_tr, np.repeat(np.asarray(y_tr, np.float32), F), feature_types=types,
+                                  enable_categorical=True)
+        dva = xgb.QuantileDMatrix(L_va, np.repeat(np.asarray(y_va, np.float32), F), feature_types=types,
+                                  enable_categorical=True, ref=dtr)
+        del L_tr
+
+        def agg_auc(predt, dmat):
+            p = predt if (predt.min() >= 0 and predt.max() <= 1) else 1 / (1 + np.exp(-predt))
+            return "agg_auc", roc_auc_score(y_va, aggregate(p, F))
+
+        booster = xgb.train({**params, "objective": "binary:logistic", "tree_method": "hist", "device": device,
+                             "disable_default_eval_metric": 1},
+                            dtr, num_boost_round, evals=[(dva, "valid")], custom_metric=agg_auc, maximize=True,
+                            early_stopping_rounds=patience, verbose_eval=False)
+        rng = (0, booster.best_iteration + 1)
+
+        def predict(L):
+            return booster.predict(xgb.DMatrix(L, feature_types=types, enable_categorical=True), iteration_range=rng)
+
+        va_score = aggregate(predict(L_va), F)
+        te_score = np.zeros(len(X_te))
+        for i in range(0, len(X_te), 20_000):
+            part = X_te[i:i + 20_000]
+            te_score[i:i + 20_000] = aggregate(predict(to_long(part[:, :F], part[:, F:2 * F], mean, std, sign)), F)
+        return va_score, te_score, {"trees": booster.best_iteration + 1, "flipped": int((sign < 0).sum())}
+
+    return fit_predict

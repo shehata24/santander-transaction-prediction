@@ -1,0 +1,582 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\usepackage{placeins}            % \FloatBarrier: keep all figures before the conclusion
+
+\graphicspath{{figures/}}
+
+% Let more floats share a page, so the figures stay next to the text that discusses them
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{3}
+\setcounter{totalnumber}{5}
+
+\begin{document}
+
+\title{Value Frequency as a Signal: Customer Transaction Prediction on Anonymized Banking Data}
+
+\author{
+\IEEEauthorblockN{Mohamed Shehata}
+\IEEEauthorblockA{\textit{[Department]} \\
+\textit{[University]} \\
+{[City, Country]} \\
+{[email]}}
+\and
+\IEEEauthorblockN{Ziad Magdi}
+\IEEEauthorblockA{\textit{[Department]} \\
+\textit{[University]} \\
+{[City, Country]} \\
+{[email]}}
+}
+
+\maketitle
+
+% =====================================================================
+\begin{abstract}
+We study the Santander Customer Transaction Prediction task: predicting from 200 anonymized numeric features
+whether a bank customer will make a future transaction. The data is imbalanced (10.05\% positives) and the features
+carry no semantics, so all signal must be found statistically. A structured exploratory analysis shows that the
+features are practically uncorrelated (maximum $|r| = 0.0098$ over 19,900 pairs), light-tailed and individually weak
+(best univariate AUC 0.567). It also reveals two properties of how the data was generated: exactly half of the test
+rows are synthetic, and how often a value occurs in its column is predictive. We compare five model families in 34
+runs under one stratified 5-fold protocol. On raw features, Gaussian Naive Bayes (0.888 AUC) beats logistic regression
+(0.860) because its independence assumption nearly holds, and LightGBM with 3-leaf trees (0.899) beats 31-leaf trees
+on every fold, confirming that feature interactions carry no useful signal. Our proposed model exploits this
+structure: value-frequency features computed on the training rows plus only the real test rows; a ``long''
+gradient-boosting model, adopted from the top competition solutions, that learns one shared per-feature function and
+cannot represent cross-feature interactions (+0.0036 AUC over the same model on the wide table); leak-free target-based
+value categories computed with inner folds (+0.0011); a shared-weight per-feature neural network; in-fold
+self-training; and a nested stack. It reaches 0.9272 out-of-fold AUC (+0.028 over the strongest raw-feature baseline)
+and 0.9268 public / 0.9252 private AUC on the competition leaderboard, which would rank 3rd of 8,752 teams, 0.0006
+below the winner. Learned per-feature weights lose to the plain sum of per-feature log-odds, confirming the
+conditional independence of the features. An ablation shows that computing the frequencies with the synthetic rows included leaves
+cross-validation unchanged but shifts the share of unique test values from 18.3\% to 6.7\%, a train/test mismatch that
+cross-validation alone cannot detect.
+\end{abstract}
+
+\begin{IEEEkeywords}
+binary classification, class imbalance, exploratory data analysis, feature engineering, gradient boosting,
+naive Bayes, neural additive models, data leakage
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+Banks want to know which customers are about to make a particular transaction, so that products and offers can be
+targeted. In 2019 Banco Santander released a Kaggle competition built around this question~\cite{kaggle2019santander}:
+200,000 labeled customers, 200,000 unlabeled customers, and 200 numeric features per customer. The target is binary
+(did the customer make the transaction?) and submissions are scored by the area under the ROC curve (AUC).
+
+Three properties make the task harder than its size suggests. First, the features are anonymized
+(\texttt{var\_0}, \ldots, \texttt{var\_199}), so domain knowledge cannot guide feature engineering. Second, only about
+one customer in ten is positive, so naive accuracy is meaningless. Third, as we show, no single feature is strongly
+predictive: the signal is spread thinly across all 200 features.
+
+This paper treats the task as a complete data-mining study. Our contributions are:
+\begin{itemize}
+  \item A structured exploratory data analysis (EDA), organized by the univariate/multivariate and
+        graphical/non-graphical taxonomy of~\cite{seltman2018eda} and the question-driven approach
+        of~\cite{nist2012handbook}, which establishes the properties every later modeling decision relies on
+        (Section~\ref{sec:dataset}).
+  \item A controlled comparison of five model families (logistic regression, Gaussian Naive Bayes, wide LightGBM, long
+        XGBoost and a per-feature neural network), each trained at least three times with different features and
+        parameters, under a single leakage-free cross-validation protocol (Section~\ref{sec:results}).
+  \item A proposed model whose every component follows from an EDA finding (Section~\ref{sec:model}): value-frequency
+        features, a long-format gradient-boosting model, leak-free target-based value categories, an additive neural
+        network, within-class augmentation, in-fold self-training and a nested stack. It improves out-of-fold AUC from
+        0.899 to 0.927, and scores 0.9252 on the private leaderboard (3rd-place level).
+  \item An ablation showing that how the frequency features are computed decides whether they generalize, and that
+        the wrong choice is invisible to cross-validation (Section~\ref{sec:ablation}).
+\end{itemize}
+
+% =====================================================================
+\section{Related Work}
+
+\textbf{Imbalanced classification and its evaluation.} With a 1:9 class ratio, accuracy rewards predicting the
+majority class. ROC analysis~\cite{fawcett2006roc} avoids this: AUC equals the probability that a random positive is
+ranked above a random negative, so it is independent of the decision threshold and of the class ratio. The survey
+in~\cite{he2009imbalanced} reviews resampling remedies such as SMOTE~\cite{chawla2002smote}. Because AUC depends only on
+ranking, we handle imbalance through stratified validation~\cite{kohavi1995cv} instead of resampling.
+
+\textbf{Exploratory data analysis.} EDA as a discipline goes back to Tukey~\cite{tukey1977eda}. We follow Seltman's
+four-way taxonomy~\cite{seltman2018eda}, NIST's practice of listing questions first and checking assumptions with the
+4-plot (run-sequence, lag, histogram and normal probability plots)~\cite{nist2012handbook}, and the
+univariate-to-multivariate toolkit (PDF, CDF, box and violin plots, Q-Q plots, PCA, t-SNE) of~\cite{appliedai2019course}.
+
+\textbf{Models.} Logistic regression~\cite{hosmer2013logistic} is the standard linear baseline. Naive Bayes assumes the
+features are conditionally independent given the class; Domingos and Pazzani~\cite{domingos1997naive} showed that it
+can perform well even when that assumption is violated. Gradient boosting~\cite{friedman2001gbm} builds an additive
+ensemble of trees; its efficient implementations, XGBoost~\cite{chen2016xgboost} and LightGBM~\cite{ke2017lightgbm},
+dominate tabular data mining. Generalized additive models~\cite{hastie1986gam} model the log-odds as a sum of smooth
+per-feature functions, and neural additive models~\cite{agarwal2021nam} learn those functions with neural networks.
+Combining models through their held-out predictions goes back to stacked generalization~\cite{wolpert1992stacking}.
+
+\textbf{Frequency features, transduction and leakage.} Encoding a value by how often it occurs is a classical
+preprocessing step for categorical attributes~\cite{micci2001preprocessing}. Computing such statistics over unlabeled
+test data is transductive: legitimate when the test features are available at prediction time and no labels are used,
+but a known source of leakage when done carelessly~\cite{kaufman2012leakage}.
+
+\textbf{Tabular deep learning.} Gorishniy et al.~\cite{gorishniy2022embeddings} showed that embedding each numerical
+feature separately (piecewise-linear or periodic encodings) lets simple MLPs match attention-based models; TabM
+\cite{gorishniy2025tabm} obtains strong tabular results from many weak sub-models trained cheaply inside one network,
+and neural basis models~\cite{radenovic2022nbm} build additive models from basis functions shared across features. All
+three motivate per-feature networks with shared weights and ensembling, which we use.
+
+\textbf{This competition.} During the competition, a public notebook~\cite{yag2019fake} showed that half of the test
+rows are synthetic. The winning team~\cite{fl2o2019first} used value-count features computed on training plus real test
+rows, within-class shuffle augmentation, pseudo-labeling~\cite{lee2013pseudo} and a neural network with shared
+per-feature weights, blended with LightGBM (0.92573 private AUC). The 2nd- and 4th-place teams~\cite{onodera2019second,
+patekha2019fourth} unpivoted the table into one row per (customer, feature) and trained a single booster on it,
+combining the per-feature predictions as a product of odds; the 3rd-place team~\cite{sayed2019third} trained one model
+per feature and combined them with a neural network; the 5th-place team~\cite{kazanova2019fifth} reported gains from
+pseudo-labeling and stacking. Our work reproduces the core of these approaches, explains each component through the
+EDA, and quantifies each design decision with controlled, fold-paired experiments.
+
+% =====================================================================
+\section{Proposed Model}
+\label{sec:model}
+
+Fig.~\ref{fig:pipeline} summarizes the pipeline. Each component follows from an EDA finding: the features are
+independent given the class, the class-conditional densities differ in shape rather than only in mean, and value
+frequency is predictive.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum width=2.7cm, minimum height=0.7cm},
+  arr/.style={-{Latex[length=2mm]}}]
+\node[box] (data) {train (200k) + test (200k), 200 raw features};
+\node[box, below=0.35cm of data] (mask) {detect synthetic test rows};
+\node[box, below=0.35cm of mask] (cnt) {value counts on train $\cup$ real test\\$\Rightarrow$ count, uniqueness, not-unique};
+\node[box, minimum width=1.9cm, below left=0.45cm and -0.4cm of cnt] (long) {A: long XGBoost\\+ target categories\\+ self-training};
+\node[box, minimum width=1.9cm, below=0.45cm of cnt] (nn) {B: per-feature\\network, 6 runs\\+ self-training};
+\node[box, minimum width=1.9cm, below right=0.45cm and -0.4cm of cnt] (gbm) {C: wide LightGBM\\3 leaves\\+ augmentation};
+\node[box, below=0.45cm of nn] (blend) {nested logistic-regression stack\\stratified 5-fold OOF AUC};
+\draw[arr] (data) -- (mask); \draw[arr] (mask) -- (cnt);
+\draw[arr] (cnt) -- (long); \draw[arr] (cnt) -- (nn); \draw[arr] (cnt) -- (gbm);
+\draw[arr] (long) -- (blend); \draw[arr] (nn) -- (blend); \draw[arr] (gbm) -- (blend);
+\end{tikzpicture}
+\caption{The proposed pipeline.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Synthetic-row detection}
+Let $x_{ik}$ be the value of feature $k$ for row $i$. A test row is \emph{real} if at least one of its values is unique
+in its column within the test set $\mathcal{T}$:
+\begin{equation}
+\mathrm{real}(i) = \exists\, k : \bigl|\{\, j \in \mathcal{T} : x_{jk} = x_{ik} \,\}\bigr| = 1 .
+\end{equation}
+Exactly 100,000 test rows satisfy this; the other 100,000 contain only values copied from other rows and are treated
+as synthetic.
+
+\subsection{Value-frequency features}
+Let $\mathcal{R}$ be the training rows together with the real test rows. For every cell,
+\begin{align}
+c_{ik} &= \bigl|\{\, j \in \mathcal{R} : x_{jk} = x_{ik} \,\}\bigr|, \qquad u_{ik} = \mathbb{1}[c_{ik} = 1], \\
+n_{ik} &= \begin{cases} x_{ik} & \text{if } c_{ik} > 1,\\ \text{missing} & \text{if } c_{ik} = 1. \end{cases}
+\end{align}
+The count $c_{ik}$, the uniqueness flag $u_{ik}$ and the ``not-unique'' value $n_{ik}$ let a model treat unique values as
+a separate case and use the raw value only where it repeats. No target is used, so these features cannot leak labels.
+
+\subsection{Leak-free target-based value categories}
+Following the winning solution~\cite{fl2o2019first}, each cell also gets a category $t_{ik} \in \{0,\dots,4\}$ describing
+the \emph{other} labelled rows that hold the same value: unique overall ($c_{ik}=1$); repeated but held by no labelled
+reference row; held only by positives; only by negatives; or by both. These use the target, so a row must never see its
+own label, and leave-one-out encoding is not enough: for a value held by two rows labelled 1 and 0, the positive row would
+see ``negatives only'' and the negative row ``positives only'', a pattern that is anti-correlated with the label on
+training rows but absent on validation rows. We therefore encode each fold's training rows with \emph{inner} folds (a row's
+category uses only the other inner folds' labels) and its validation and test rows with all of the fold's training rows.
+
+\subsection{Within-class shuffle augmentation}
+If the features are independent given the class, a realistic new row of class $y$ can be built by drawing each
+feature's value from a different random row of class $y$. Within each fold's \emph{training} part only, we apply an
+independent random permutation of rows to every feature (moving $x_k$, $c_k$ and $n_k$ together) separately within each
+class. For the wide LightGBM we add 4 shuffled copies of the positives and 1 of the negatives; for the network we
+shuffle every mini-batch. Validation rows are never augmented.
+
+\subsection{Model A: long-format gradient boosting}
+Following the 2nd- and 4th-place solutions~\cite{onodera2019second,patekha2019fourth}, the table is unpivoted into one row
+per (customer, feature): the feature's value standardized and sign-flipped so that larger values always mean ``more
+likely positive'' ($\tilde x_{ik}$; mean, standard deviation and sign fitted on each fold's training rows), its count
+$c_{ik}$, and the feature index $k$ as a categorical input. One gradient-boosted model $h$ is trained on all
+$200 \times n$ rows and the customer's score is the sum of the per-feature log-odds,
+\begin{equation}
+s_i = \sum_{k=1}^{200} \operatorname{logit} h\bigl(\tilde x_{ik}, c_{ik}, k\bigr),
+\end{equation}
+the product of odds that is the Naive Bayes combination rule for conditionally independent features. Because every row
+holds a single feature, the model cannot represent interactions \emph{between} features, which the EDA showed carry no
+signal, while the interaction that does matter, value $\times$ count within a feature, stays easy to learn. We use XGBoost
+\cite{chen2016xgboost} on a GPU (learning rate 0.05, depth 4 or 6, min.\ child weight 200, row subsampling 0.8), with
+early stopping on the per-customer validation AUC. The strongest variant also receives the target-based category
+$t_{ik}$ as a fourth column of each long row.
+
+\subsection{Model B: per-feature additive network}
+For independent features the log-odds is a sum of per-feature terms. We learn the terms with one small network $g$
+shared by all features~\cite{agarwal2021nam}:
+\begin{equation}
+\operatorname{logit} P(y = 1 \mid \mathbf{x}) = b + \sum_{k=1}^{200} g\bigl(\tilde x_{ik}, u_{ik}, \tilde n_{ik}, \mathbf{e}_k\bigr),
+\end{equation}
+where $\tilde x$ and $\tilde n$ are standardized (missing $\to 0$) and $\mathbf{e}_k \in \mathbb{R}^8$ is a learned
+embedding of feature $k$, so the shared network can still treat features differently. $g$ is a two-hidden-layer
+perceptron (64 and 32 units, ReLU, dropout 0.1). Sharing $g$ gives it 200 times more training examples than 200
+separate models would have. Training uses Adam~\cite{kingma2015adam} (learning rate 0.002, halved when validation AUC
+stalls, batch 256), at most 60 epochs, and early stopping on validation AUC with patience 5. Six runs (different seeds,
+with and without self-training) are averaged.
+
+\subsection{Model C: wide shallow gradient boosting}
+LightGBM~\cite{ke2017lightgbm} on the 600 wide features $(x, c, n)$ with deliberately \emph{shallow} trees (3 leaves),
+learning rate 0.05, feature and row subsampling (0.5 and 0.8), within-class augmentation and early stopping after 300
+rounds without improvement on the fold's validation part.
+
+\subsection{In-fold self-training}
+The 1st- and 5th-place teams added their most confident test predictions back as labeled training rows. Doing this with a
+model trained on all training rows would leak each validation fold's labels into its own training data, so we do it inside
+every fold: the fold's model first predicts the real test rows, the most confident ones (2,700 positives and 2,000
+negatives for Model A; 5,000 and 3,000 for Model B) are added with their predicted labels, and the model is retrained.
+The validation fold never sees a pseudo-label.
+
+\subsection{Stacking and validation protocol}
+All models use the same stratified 5-fold split (seed 42). Each row receives an out-of-fold (OOF) prediction from the one
+model that did not train on it; test predictions are averaged over the five fold models. Every transform that learns from
+data (scaling, orientation, early stopping, augmentation, pseudo-labels) is fitted inside each fold on its training part
+only. The final prediction is a logistic regression over the models' rank-logit OOF predictions~\cite{wolpert1992stacking}.
+To keep its score honest, the stacker is \emph{nested}: for each fold it is fitted on the other four folds' predictions and
+scores the held-out fold, and all models are used, without choosing members by their score. For the test set each model's
+scores are mapped through its own OOF score distribution before the stacker is applied. The pipeline is implemented with
+scikit-learn~\cite{pedregosa2011sklearn}, LightGBM~\cite{ke2017lightgbm}, XGBoost~\cite{chen2016xgboost} and
+PyTorch~\cite{paszke2019pytorch}; the GPU models were trained on a Kaggle NVIDIA T4. Code, notebooks and unit tests are in
+the project repository.
+
+% =====================================================================
+\section{Experimental Work}
+
+\subsection{Dataset}
+\label{sec:dataset}
+
+Table~\ref{tab:data} summarizes the data. The EDA established the facts the models rely on:
+\begin{itemize}
+  \item \textbf{Quality:} no missing values, duplicates or constant columns; every feature is a float with 4 decimals.
+        No cleaning is needed, and \texttt{ID\_code} carries no information: the run-sequence and lag plots are flat,
+        and the target's lag-1 autocorrelation is $-0.0035$.
+  \item \textbf{Shape:} features are roughly symmetric but lighter-tailed than Gaussian (negative excess kurtosis in 199 of
+        200 features). Outliers are rarer than for a normal distribution, and some features have a floor where many rows
+        pile up (e.g.\ \texttt{var\_81} at $\approx 9.2$). Feature standard deviations range from 0.007 to 21.4.
+  \item \textbf{Independence:} the largest pairwise correlation is $|r| = 0.0098$ (Pearson and Spearman alike), and PCA needs
+        179 of 200 components to explain 90\% of the variance.
+  \item \textbf{Weak, spread-out signal:} the best univariate AUC is 0.567 (\texttt{var\_81}), the largest Cohen's $d$ is
+        0.26, and 155 of 200 features have AUC above 0.51. The class-conditional densities differ in shape (bumps and
+        shoulders), not only in location (Fig.~\ref{fig:pdf}).
+  \item \textbf{Train vs.\ test:} the feature distributions match (median Kolmogorov--Smirnov statistic 0.003).
+  \item \textbf{Data generation:} 100,000 test rows are synthetic, and rows holding a value that is unique in its column
+        are more often positive (in 148 of 200 features).
+\end{itemize}
+
+\textbf{Preprocessing.} Following these findings, no imputation, de-duplication or outlier removal is applied, and the
+class imbalance is handled by stratified folds rather than resampling. Standardization (or quantile normalization) is
+applied inside each fold for logistic regression, Naive Bayes and the network; trees receive raw values.
+
+\begin{table}[t]
+\caption{Dataset summary}
+\label{tab:data}
+\centering
+\begin{tabular}{lrr}
+\toprule
+ & Train & Test \\
+\midrule
+Rows & 200,000 & 200,000 \\
+Features & 200 & 200 \\
+Positive rate & 10.05\% & unknown \\
+Missing values & 0 & 0 \\
+Real / synthetic rows & 200,000 / 0 & 100,000 / 100,000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{02_pdf_by_target.png}
+\caption{Class-conditional densities of the 12 most predictive features: the classes overlap heavily and differ in local
+bumps and shoulders as well as in location.}
+\label{fig:pdf}
+\end{figure*}
+
+\subsection{Evaluation Metrics}
+
+\textbf{ROC AUC.} With scores $s$, positives $P$ and negatives $N$,
+\begin{equation}
+\mathrm{AUC} = \frac{1}{|P|\,|N|}\sum_{i\in P}\sum_{j\in N}\Bigl(\mathbb{1}[s_i > s_j] + \tfrac12\,\mathbb{1}[s_i = s_j]\Bigr),
+\end{equation}
+the probability that a random positive is ranked above a random negative~\cite{fawcett2006roc}. It is the competition
+metric, it ignores the 1:9 class ratio, and it needs no decision threshold.
+
+\textbf{Protocol.} We report the AUC of the out-of-fold predictions over all 200,000 training rows, the standard deviation
+of the five per-fold AUCs, and, when comparing two models, the \emph{paired} per-fold difference. Because every model uses
+the same folds, a difference that holds on all five folds is far more reliable than one that only holds on average.
+
+\subsection{Results}
+\label{sec:results}
+
+Table~\ref{tab:runs} lists all 34 runs: five model families, each trained at least three times with different features,
+parameters or both, plus the final stack. Fig.~\ref{fig:allruns} shows the first three families side by side.
+
+\begin{table*}[t]
+\caption{All runs (out-of-fold ROC AUC on 200,000 training rows, same stratified 5 folds). Best per family in bold.}
+\label{tab:runs}
+\centering
+\begin{tabular}{llllcc}
+\toprule
+Family & Run & Features & Parameters & OOF AUC & Fold std \\
+\midrule
+\multirow{4}{*}{Logistic regression}
+ & LR-1 & raw (200) & standardized, $C=1$ & 0.8595 & 0.0024 \\
+ & LR-2 & raw (200) & standardized, $C=0.01$ & 0.8595 & 0.0024 \\
+ & LR-3 & raw (200) & quantile-normalized, $C=1$ & 0.8583 & 0.0023 \\
+ & LR-4 & raw + uniqueness flags + log counts (600) & standardized, $C=1$ & \textbf{0.8668} & 0.0020 \\
+\midrule
+\multirow{3}{*}{Gaussian Naive Bayes}
+ & NB-1 & raw (200) & none & \textbf{0.8884} & 0.0033 \\
+ & NB-2 & raw (200) & quantile-normalized & 0.8879 & 0.0031 \\
+ & NB-3 & raw + log counts (400) & quantile-normalized & 0.8678 & 0.0025 \\
+\midrule
+\multirow{9}{*}{Wide LightGBM}
+ & GBM-1 & raw (200) & 31 leaves & 0.8940 & 0.0019 \\
+ & GBM-2 & raw (200) & 3 leaves & 0.8991 & 0.0021 \\
+ & GBM-3 & raw + counts (400) & 3 leaves & 0.9093 & 0.0020 \\
+ & GBM-4 & raw + counts + not-unique (600) & 3 leaves & 0.9214 & 0.0025 \\
+ & GBM-5 & raw + counts + not-unique (600) & 7 leaves & 0.9200 & 0.0023 \\
+ & GBM-6 & as GBM-4, counts on train only & 3 leaves & 0.9134 & 0.0016 \\
+ & GBM-7 & as GBM-4, counts incl.\ synthetic rows & 3 leaves & 0.9212 & 0.0023 \\
+ & GBM-8 & as GBM-4 & 3 leaves, shuffle aug.\ (+1 copy per class) & 0.9223 & 0.0024 \\
+ & GBM-9 & as GBM-4 & 3 leaves, shuffle aug.\ (+4 pos., +1 neg.) & \textbf{0.9227} & 0.0023 \\
+\midrule
+\multirow{6}{*}{Long XGBoost}
+ & XL-1 & value, count, feature id (long) & depth 4 & 0.9249 & 0.0024 \\
+ & XL-2 & + rounded-value counts (long) & depth 4 & 0.9249 & 0.0025 \\
+ & XL-3 & value, count, feature id (long) & depth 6 & 0.9256 & 0.0025 \\
+ & XL-4 & value, count, feature id (long) & depth 4, in-fold self-training & 0.9253 & 0.0024 \\
+ & XL-5 & as XL-3 & learned per-feature weights ($C=0.1$) & 0.9248 & -- \\
+ & XL-6 & + target-based categories (long) & depth 6 & \textbf{0.9267} & 0.0025 \\
+\midrule
+\multirow{8}{*}{Per-feature network}
+ & NN-1 & raw (200) & batch 256, early stopping & 0.8982 & 0.0024 \\
+ & NN-2 & raw + uniqueness + not-unique (600) & batch 256, early stopping & 0.9219 & 0.0026 \\
+ & NN-3 & raw + uniqueness + not-unique (600) & as NN-2, in-batch shuffle aug. & 0.9227 & 0.0028 \\
+ & NN-4 & as NN-3 & 3 further seeds (GPU) & 0.9222--0.9227 & -- \\
+ & NN-5 & as NN-3 & 2 seeds, in-fold self-training & 0.9223--0.9229 & -- \\
+ & NN-6 & as NN-3 & average of the 6 runs above & \textbf{0.9239} & 0.0026 \\
+ & NN-7 & as NN-3 & periodic embeddings, one-cycle, 3 seeds & 0.9219--0.9228 & -- \\
+ & NN-8 & + target-based categories & as NN-7, 1 seed & 0.9213 & 0.0022 \\
+\midrule
+\textbf{Proposed} & Stack & XL-1--6, NN-6--8, GBM-9, NB-1 & nested logistic regression & \textbf{0.9272} & -- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.75\textwidth]{20_all_runs.png}
+\caption{Logistic regression, Naive Bayes and LightGBM runs before augmentation (bars: $\pm 1$ fold standard deviation).}
+\label{fig:allruns}
+\end{figure*}
+
+\textbf{Baselines on raw features.} Naive Bayes outperforms logistic regression by 0.029 AUC despite being simpler: its
+independence assumption is nearly true here, and it models each feature's class-conditional distribution, whereas
+logistic regression can only weight a linear trend. Regularization strength has no effect on logistic regression (LR-1
+vs.\ LR-2), and quantile normalization does not help either model (LR-3, NB-2): the limit is the form of the model, not
+overfitting or the feature shapes. LightGBM reaches 0.899, the level the community reported for raw features, and the
+additive network NN-1 reaches 0.898. NN-1 uses the same sum-of-per-feature-terms structure as Naive Bayes but learns each
+term instead of assuming two Gaussians, and gains 0.010.
+
+\textbf{Shallow beats deep.} LightGBM with 3-leaf trees beats 31-leaf trees on all five folds (+0.0049 on average, against
+a fold standard deviation of about 0.002), and 7-leaf trees lose to 3-leaf trees on all five folds even with the
+engineered features. Trees that can barely model interactions win, direct evidence that the signal is a sum of
+per-feature effects (Fig.~\ref{fig:baselines}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{16_baseline_roc_and_folds.png}
+\caption{Raw-feature baselines: out-of-fold ROC curves (left) and per-fold AUC (right).}
+\label{fig:baselines}
+\end{figure*}
+
+\textbf{Value-frequency features.} Adding the counts improves LightGBM from 0.899 to 0.909, and adding the not-unique
+features raises it to 0.921 (+0.022, better on every fold). The same information helps the network by a similar amount
+(NN-1 to NN-2: +0.024) and helps logistic regression (+0.007), but \emph{hurts} Naive Bayes (NB-3: $-0.020$). Each count
+is computed from its own raw value, so $x_k$ and $c_k$ are strongly dependent, which breaks the independence assumption
+Naive Bayes relies on. The gain importance of GBM-4 (Fig.~\ref{fig:importance}) shows where the signal comes from: the
+not-unique group carries 61\% of the total gain, the raw values 38\%, and the counts themselves under 1\%. The model
+mainly uses whether a value is unique, together with the raw value restricted to repeated values: the two effects found in
+the EDA.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{18_count_feature_importance.png}
+\caption{Gain importance of GBM-4, by feature group (left) and for the top 20 features (right).}
+\label{fig:importance}
+\end{figure*}
+
+\textbf{Augmentation.} Within-class shuffling improves LightGBM on all five folds (GBM-8: +0.0010; GBM-9: +0.0014 over
+GBM-4) and the network by +0.0008 (NN-3 vs.\ NN-2), see Fig.~\ref{fig:aug}. The gains are small but consistent, and they
+rely on the independence of the features: on data with real feature interactions, shuffled rows would be unrealistic.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{21_augmentation_by_fold.png}
+\caption{Per-fold AUC of LightGBM with and without within-class shuffle augmentation.}
+\label{fig:aug}
+\end{figure}
+
+\textbf{Network and blend.} The additive network ends level with the best LightGBM (0.9227 both), and its learned
+functions are interpretable (Fig.~\ref{fig:nncurve}): for \texttt{var\_81} the largest positive contribution is at the floor
+near 9.2, where the EDA found positives pile up, and the curve for unique values is much flatter than for repeated ones.
+The two models' OOF predictions are only 0.935 correlated, so they make different errors: their 50/50 rank blend reaches
+0.9243, better than either model on all five folds.
+
+\textbf{Ideas from the top solutions.} Table~\ref{tab:ideas} measures each idea taken from the competition's top
+solutions against the run it modifies, fold by fold. The long format is the largest single improvement since the
+frequency features: the same inputs score +0.0036 higher in the long table than in the wide one, on every fold, because the
+model can no longer learn cross-feature interactions that do not exist. Deeper long trees, in-fold self-training and
+averaging six network runs each add a small but consistent amount; rounded-value counts add nothing here. The leak-free
+target-based categories give the long model its second-largest gain (+0.0011 on every fold, XL-6 at 0.9267, the best
+single model). They hurt the network, which already sees uniqueness through its own inputs. Two further ideas do not help.
+Learned per-feature weights lose to the plain sum of the 200 log-odds at every regularization strength: the equal-weight
+Naive Bayes rule is already right, a direct confirmation that the features are conditionally independent and the
+per-feature probabilities well calibrated. Periodic embeddings with a one-cycle schedule~\cite{gorishniy2022embeddings}
+match but do not beat the plain network (in fewer epochs). The nested stack of all models reaches \textbf{0.9272}
+out-of-fold AUC (Fig.~\ref{fig:sota}).
+
+\begin{table}[t]
+\caption{Effect of the ideas taken from the top solutions (paired by fold)}
+\label{tab:ideas}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcc}
+\toprule
+Comparison & Mean gain & Folds better \\
+\midrule
+long vs.\ wide, same inputs (XL-1 vs.\ GBM-4) & +0.0036 & 5/5 \\
+long, depth 6 vs.\ 4 (XL-3 vs.\ XL-1) & +0.0007 & 5/5 \\
+long + self-training (XL-4 vs.\ XL-1) & +0.0003 & 5/5 \\
+network + self-training (2 seeds) & +0.0004, +0.0005 & 5/5 \\
+network, 6-run average vs.\ best run & +0.0008 & 5/5 \\
+long + target categories (XL-6 vs.\ XL-3) & +0.0011 & 5/5 \\
+long + rounded counts (XL-2 vs.\ XL-1) & $-0.0000$ & 1/5 \\
+learned per-feature weights (XL-5 vs.\ XL-3) & $-0.0008$ & 0/5 \\
+network: periodic + one-cycle (NN-7 vs.\ NN-4, 3 seeds) & $-0.0002$ & 1--2/5 \\
+network + target categories (NN-8 vs.\ NN-7) & $-0.0010$ & 0/5 \\
+final stack (11 models) vs.\ stack without XL-5/6, NN-7/8 & +0.0011 & 5/5 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{25_target_categories_stack.png}
+\caption{Per-fold AUC of the long XGBoost with and without target categories, and of the stack before and after adding
+them (same folds).}
+\label{fig:sota}
+\end{figure}
+
+\textbf{Leaderboard.} The competition remains open for late submissions, which are scored but not ranked. We submitted
+twice (Table~\ref{tab:lb}). The stack without target categories scored 0.92512 public and 0.92370 private, between the
+16th- and 17th-placed teams. The final stack scored \textbf{0.92679} public and \textbf{0.92517} private, between the
+2nd- (0.92552) and 3rd-placed (0.92467) teams among 8,752, and 0.0006 below the winner. The out-of-fold gain of the
+target categories (+0.0011) carried over to the hidden private test set (+0.0015). Both private scores are lower than
+the out-of-fold AUC (0.9261 and 0.9272): several design choices were made while looking at the same five folds, and the
+winning team's models show a similar drop from public to private score~\cite{fl2o2019first}.
+
+\begin{table}[t]
+\caption{Kaggle leaderboard (AUC). The private board uses about 75\% of the test set.}
+\label{tab:lb}
+\centering
+\begin{tabular}{lcc}
+\toprule
+Submission & Public & Private \\
+\midrule
+1st place (winner) & 0.927 & 0.92573 \\
+2nd place & -- & 0.92552 \\
+\textbf{Ours: final stack (late submission)} & \textbf{0.92679} & \textbf{0.92517} \\
+3rd place & -- & 0.92467 \\
+17th place & -- & 0.92366 \\
+Ours: stack without target categories & 0.92512 & 0.92370 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{22_nn_feature_function_var81.png}
+\caption{Learned per-feature function of the network for \texttt{var\_81}, separately for unique and repeated values.}
+\label{fig:nncurve}
+\end{figure}
+
+\subsubsection{Ablation: where the counts come from}
+\label{sec:ablation}
+
+GBM-4, GBM-6 and GBM-7 differ only in the rows used to compute the counts (Table~\ref{tab:ablation}). Counting on the
+training rows alone (GBM-6) loses 0.008, because a value that is unique in train may also appear in test. Counting on train
+plus \emph{all} test rows (GBM-7) scores the same as GBM-4 in cross-validation, but this is misleading. The synthetic rows copy
+only test values, so the training features, and therefore the cross-validation score, are unchanged, while the share of
+unique values among the real test rows collapses from 18.3\% to 6.7\%. A model trained on one distribution would be applied
+to another. Cross-validation, which scores only training rows, cannot see this; only comparing the engineered features on
+train and test reveals it. This agrees with the winning team's report that such counts gave above 0.92 in validation but did
+not transfer to the test set~\cite{fl2o2019first}.
+
+\begin{table}[t]
+\caption{Effect of the rows used for the counts (3-leaf LightGBM)}
+\label{tab:ablation}
+\centering
+\begin{tabular}{lccc}
+\toprule
+Counts computed on & OOF AUC & \multicolumn{2}{c}{Unique share} \\
+ & & train & real test \\
+\midrule
+train only (GBM-6) & 0.9134 & -- & -- \\
+train $\cup$ all test (GBM-7) & 0.9212 & 18.3\% & \textbf{6.7\%} \\
+train $\cup$ real test (GBM-4) & \textbf{0.9214} & 18.3\% & 18.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\FloatBarrier
+\section{Conclusion and Future Work}
+
+We studied customer transaction prediction on anonymized banking data as a complete data-mining pipeline. The EDA showed
+that the 200 features are independent, individually weak and non-Gaussian, and that value frequency carries signal. These
+findings explained every modeling result: Naive Bayes beats logistic regression, shallow trees beat deep ones, an additive
+network beats Naive Bayes by learning each per-feature term, within-class shuffling helps, and value-frequency features
+computed on training plus real test rows lift every model except Naive Bayes, whose independence assumption they break.
+The same finding explains why the long-format model adopted from the top solutions is the strongest single model: it is
+the only booster that cannot represent cross-feature interactions at all, and why a plain sum of its per-feature log-odds
+beats any learned weighting. The proposed nested stack of long XGBoost models (with leak-free target-based value
+categories), per-feature networks, a wide LightGBM and Naive Bayes reaches 0.9272 out-of-fold AUC, against 0.899 for the
+strongest raw-feature baseline, and scores 0.92517 on the private leaderboard, a 3rd-place level among 8,752 teams and
+0.0006 below the winner. The ablation gives a general lesson: when a feature is computed differently for training and test rows,
+cross-validation can look perfect while the test predictions are wrong, so the feature's distribution must be checked on
+both sides.
+
+The gain from the frequency features exploits an artifact of how the competition data was produced, as the winning team
+also noted~\cite{fl2o2019first}; it would not transfer to a bank's live data. Future work: (i) combine the target-based
+categories with self-training and several seeds in the long model, its two other consistent gains; (ii) a per-feature
+network with attention-weighted pooling, the component that gave the winning team its final margin; and (iii) ten folds
+with several seeds for the final models, so that each model trains on 90\% of the data.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

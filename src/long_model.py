@@ -30,12 +30,17 @@ def fit_orientation(X_raw: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.nd
     return mean.astype(np.float32), std.astype(np.float32), sign.astype(np.float32)
 
 
-def to_long(X_raw: np.ndarray, counts: np.ndarray, mean, std, sign) -> np.ndarray:
-    """(n, F) wide arrays -> (n*F, 3) long matrix [value, count, feature]; row i*F + k is customer i, feature k."""
+def to_long(X_raw: np.ndarray, extras: np.ndarray, mean, std, sign) -> np.ndarray:
+    """Wide -> long. X_raw is (n, F); extras is (n, k*F): k per-feature blocks such as counts.
+
+    Returns an (n*F, 2 + k) matrix [value, extra_1 .. extra_k, feature]; row i*F + f is customer i, feature f.
+    """
     n, F = X_raw.shape
     value = ((X_raw - mean) / std * sign).astype(np.float32)
     feature = np.broadcast_to(np.arange(F, dtype=np.float32), (n, F))
-    return np.column_stack([value.reshape(-1), counts.astype(np.float32).reshape(-1), feature.reshape(-1)])
+    k = extras.shape[1] // F
+    blocks = [extras[:, j * F:(j + 1) * F].astype(np.float32).reshape(-1) for j in range(k)]
+    return np.column_stack([value.reshape(-1), *blocks, feature.reshape(-1)])
 
 
 def aggregate(long_pred: np.ndarray, n_features: int) -> np.ndarray:
@@ -46,7 +51,7 @@ def aggregate(long_pred: np.ndarray, n_features: int) -> np.ndarray:
 
 def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 20_000, patience: int = 200,
                          eval_every: int = 1):
-    """fit_predict for src.cv.run_cv. Inputs are wide [raw | counts] matrices (n, 2F).
+    """fit_predict for src.cv.run_cv. Inputs are wide [raw | extra blocks] matrices (n, (1 + k) F), e.g. [raw | counts].
 
     Early stopping uses the *aggregated* per-customer validation AUC, the quantity that matters, not the
     per-row AUC (which is only ~0.53 because a single feature says little).
@@ -54,15 +59,16 @@ def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
     F = n_features
 
     def fit_predict(X_tr, y_tr, X_va, y_va, X_te):
-        raw_tr, cnt_tr = X_tr[:, :F], X_tr[:, F:2 * F]
+        raw_tr = X_tr[:, :F]
         mean, std, sign = fit_orientation(raw_tr, y_tr)
-        L_tr = to_long(raw_tr, cnt_tr, mean, std, sign)
-        L_va = to_long(X_va[:, :F], X_va[:, F:2 * F], mean, std, sign)
+        L_tr = to_long(raw_tr, X_tr[:, F:], mean, std, sign)
+        L_va = to_long(X_va[:, :F], X_va[:, F:], mean, std, sign)
+        cat = [L_tr.shape[1] - 1]                                   # the feature-id column is last
         y_long_tr = np.repeat(np.asarray(y_tr, dtype=np.float32), F)
         y_long_va = np.repeat(np.asarray(y_va, dtype=np.float32), F)
 
-        dtr = lgb.Dataset(L_tr, y_long_tr, categorical_feature=[2], free_raw_data=True)
-        dva = lgb.Dataset(L_va, y_long_va, categorical_feature=[2], reference=dtr)
+        dtr = lgb.Dataset(L_tr, y_long_tr, categorical_feature=cat, free_raw_data=True)
+        dva = lgb.Dataset(L_va, y_long_va, categorical_feature=cat, reference=dtr)
 
         def agg_auc(preds, data):
             return "agg_auc", roc_auc_score(y_va, aggregate(preds, F)), True
@@ -76,7 +82,7 @@ def long_lgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
         for i in range(0, len(X_te), 20_000):                    # predict test in chunks to bound memory
             part = X_te[i:i + 20_000]
             te_score[i:i + 20_000] = aggregate(
-                booster.predict(to_long(part[:, :F], part[:, F:2 * F], mean, std, sign), num_iteration=it), F)
+                booster.predict(to_long(part[:, :F], part[:, F:], mean, std, sign), num_iteration=it), F)
         return va_score, te_score, {"trees": it, "flipped": int((sign < 0).sum())}
 
     return fit_predict
@@ -91,13 +97,13 @@ def long_xgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
     import xgboost as xgb
 
     F = n_features
-    types = ["q", "q", "c"]
 
     def fit_predict(X_tr, y_tr, X_va, y_va, X_te):
-        raw_tr, cnt_tr = X_tr[:, :F], X_tr[:, F:2 * F]
+        raw_tr = X_tr[:, :F]
         mean, std, sign = fit_orientation(raw_tr, y_tr)
-        L_tr = to_long(raw_tr, cnt_tr, mean, std, sign)
-        L_va = to_long(X_va[:, :F], X_va[:, F:2 * F], mean, std, sign)
+        L_tr = to_long(raw_tr, X_tr[:, F:], mean, std, sign)
+        L_va = to_long(X_va[:, :F], X_va[:, F:], mean, std, sign)
+        types = ["q"] * (L_tr.shape[1] - 1) + ["c"]                # the feature-id column is last
         dtr = xgb.QuantileDMatrix(L_tr, np.repeat(np.asarray(y_tr, np.float32), F), feature_types=types,
                                   enable_categorical=True)
         dva = xgb.QuantileDMatrix(L_va, np.repeat(np.asarray(y_va, np.float32), F), feature_types=types,
@@ -121,7 +127,7 @@ def long_xgb_fit_predict(n_features: int, params: dict, num_boost_round: int = 2
         te_score = np.zeros(len(X_te))
         for i in range(0, len(X_te), 20_000):
             part = X_te[i:i + 20_000]
-            te_score[i:i + 20_000] = aggregate(predict(to_long(part[:, :F], part[:, F:2 * F], mean, std, sign)), F)
+            te_score[i:i + 20_000] = aggregate(predict(to_long(part[:, :F], part[:, F:], mean, std, sign)), F)
         return va_score, te_score, {"trees": booster.best_iteration + 1, "flipped": int((sign < 0).sum())}
 
     return fit_predict

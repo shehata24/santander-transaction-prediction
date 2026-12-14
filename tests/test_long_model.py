@@ -23,6 +23,14 @@ def test_to_long_layout_is_customer_major():
     assert L[:, 2].tolist() == [0, 1, 0, 1]                  # feature id
 
 
+def test_to_long_with_several_extra_blocks():
+    X = np.array([[1.0, 2.0]])
+    extras = np.array([[5, 6, 50, 60]])                      # two blocks: counts and rounded counts
+    L = to_long(X, extras, mean=np.zeros(2), std=np.ones(2), sign=np.ones(2))
+    assert L.shape == (2, 4)
+    assert L[:, 1].tolist() == [5, 6] and L[:, 2].tolist() == [50, 60] and L[:, 3].tolist() == [0, 1]
+
+
 def test_aggregate_sums_logits_per_customer():
     p = np.array([0.5, 0.5, 0.8, 0.2])
     s = aggregate(p, n_features=2)

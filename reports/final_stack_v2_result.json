@@ -1,0 +1,18 @@
+{
+  "members": [
+    "XL5-TC",
+    "XL3",
+    "XL3-PW",
+    "XL1-PL",
+    "XL1",
+    "XL2",
+    "NN-3 avg",
+    "NN-v2 avg",
+    "NN-v2-TC",
+    "GBM-9",
+    "NB-1"
+  ],
+  "linear_stack_oof_auc": 0.9271797854441375,
+  "mlp_stack_oof_auc": 0.9270347617161506,
+  "previous_stack_oof_auc": 0.9260963722535066
+}

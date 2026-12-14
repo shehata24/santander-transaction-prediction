@@ -1,0 +1,190 @@
+{
+  "XL3PF_long_xgb_depth6": {
+    "oof_auc": 0.9256202310925468,
+    "fold_auc": [
+      0.9260618935905591,
+      0.9259667257274009,
+      0.9213728017776597,
+      0.9257047413018288,
+      0.9291166492440521
+    ],
+    "seconds": 455.009296439,
+    "fold_info": [
+      {
+        "trees": 107,
+        "flipped": 95
+      },
+      {
+        "trees": 153,
+        "flipped": 95
+      },
+      {
+        "trees": 181,
+        "flipped": 96
+      },
+      {
+        "trees": 109,
+        "flipped": 98
+      },
+      {
+        "trees": 114,
+        "flipped": 94
+      }
+    ]
+  },
+  "XL5TC_long_xgb_depth6_targetcats": {
+    "oof_auc": 0.9267219919179823,
+    "fold_auc": [
+      0.9272660900023407,
+      0.9270306356360606,
+      0.9221741936509781,
+      0.9270324862624066,
+      0.9300594546721646
+    ],
+    "seconds": 646.6356710130001,
+    "fold_info": [
+      {
+        "trees": 131,
+        "flipped": 95,
+        "target_cats": "code"
+      },
+      {
+        "trees": 114,
+        "flipped": 95,
+        "target_cats": "code"
+      },
+      {
+        "trees": 98,
+        "flipped": 96,
+        "target_cats": "code"
+      },
+      {
+        "trees": 118,
+        "flipped": 98,
+        "target_cats": "code"
+      },
+      {
+        "trees": 110,
+        "flipped": 94,
+        "target_cats": "code"
+      }
+    ]
+  },
+  "NNv2_periodic_onecycle_seed0": {
+    "oof_auc": 0.9227617730839202,
+    "fold_auc": [
+      0.9238353065151697,
+      0.9228336685588236,
+      0.9189653317625325,
+      0.9221883875508505,
+      0.9259766170536976
+    ],
+    "seconds": 390.05507751000005,
+    "fold_info": [
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 14
+      }
+    ]
+  },
+  "NNv2_periodic_onecycle_seed1": {
+    "oof_auc": 0.921884048857865,
+    "fold_auc": [
+      0.9229052277106884,
+      0.9226331431910041,
+      0.917574174015968,
+      0.920529246485748,
+      0.9258553501254153
+    ],
+    "seconds": 382.52729036999995,
+    "fold_info": [
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      }
+    ]
+  },
+  "NNv2_periodic_onecycle_seed2": {
+    "oof_auc": 0.9222936580970365,
+    "fold_auc": [
+      0.9232698488355792,
+      0.9224219060792493,
+      0.9190367057154473,
+      0.9218836369846155,
+      0.9259765755712819
+    ],
+    "seconds": 383.5627063869997,
+    "fold_info": [
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 15
+      },
+      {
+        "epochs": 14
+      },
+      {
+        "epochs": 15
+      }
+    ]
+  },
+  "NNv2TC_periodic_onecycle_targetcats_seed0": {
+    "oof_auc": 0.9213295767184195,
+    "fold_auc": [
+      0.9220448755131119,
+      0.9225103038989525,
+      0.9175996442191489,
+      0.9221406274630184,
+      0.9242898141311231
+    ],
+    "seconds": 801.2736715030001,
+    "fold_info": [
+      {
+        "epochs": 15,
+        "target_cats": "one-hot"
+      },
+      {
+        "epochs": 15,
+        "target_cats": "one-hot"
+      },
+      {
+        "epochs": 14,
+        "target_cats": "one-hot"
+      },
+      {
+        "epochs": 14,
+        "target_cats": "one-hot"
+      },
+      {
+        "epochs": 13,
+        "target_cats": "one-hot"
+      }
+    ]
+  }
+}

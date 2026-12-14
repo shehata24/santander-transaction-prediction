@@ -1,0 +1,172 @@
+{
+  "XL2_long_xgb_roundcounts": {
+    "oof_auc": 0.9249056542044382,
+    "fold_auc": [
+      0.9254607669792604,
+      0.9251612254038668,
+      0.9206650737419075,
+      0.9249855088094823,
+      0.928333053327028
+    ],
+    "seconds": 807.2555315899999,
+    "fold_info": [
+      {
+        "trees": 384,
+        "flipped": 95
+      },
+      {
+        "trees": 686,
+        "flipped": 95
+      },
+      {
+        "trees": 870,
+        "flipped": 96
+      },
+      {
+        "trees": 556,
+        "flipped": 98
+      },
+      {
+        "trees": 407,
+        "flipped": 94
+      }
+    ]
+  },
+  "XL1_PL_long_xgb_selftrain": {
+    "oof_auc": 0.9252484502461823,
+    "fold_auc": [
+      0.9256208276797881,
+      0.9255220362182941,
+      0.9211971652299924,
+      0.9251757540811784,
+      0.9287985828224082
+    ],
+    "seconds": 1629.218836295,
+    "fold_info": [
+      {
+        "trees": 568,
+        "flipped": 95,
+        "pseudo_labels": 4700
+      },
+      {
+        "trees": 826,
+        "flipped": 96,
+        "pseudo_labels": 4700
+      },
+      {
+        "trees": 1314,
+        "flipped": 94,
+        "pseudo_labels": 4700
+      },
+      {
+        "trees": 441,
+        "flipped": 97,
+        "pseudo_labels": 4700
+      },
+      {
+        "trees": 458,
+        "flipped": 94,
+        "pseudo_labels": 4700
+      }
+    ]
+  },
+  "XL3_long_xgb_depth6": {
+    "oof_auc": 0.9256202310925468,
+    "fold_auc": [
+      0.9260618935905591,
+      0.9259667257274009,
+      0.9213728017776597,
+      0.9257047413018288,
+      0.9291166492440521
+    ],
+    "seconds": 433.4875677599998,
+    "fold_info": [
+      {
+        "trees": 107,
+        "flipped": 95
+      },
+      {
+        "trees": 153,
+        "flipped": 95
+      },
+      {
+        "trees": 181,
+        "flipped": 96
+      },
+      {
+        "trees": 109,
+        "flipped": 98
+      },
+      {
+        "trees": 114,
+        "flipped": 94
+      }
+    ]
+  },
+  "NN3_PL_gpu_seed0": {
+    "oof_auc": 0.922862588551061,
+    "fold_auc": [
+      0.9246144009031224,
+      0.9230651846822558,
+      0.9189266044706981,
+      0.9219731733218289,
+      0.9269665188509925
+    ],
+    "seconds": 1462.3891566220004,
+    "fold_info": [
+      {
+        "epochs": 45,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 41,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 34,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 34,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 41,
+        "pseudo_labels": 8000
+      }
+    ]
+  },
+  "NN3_PL_gpu_seed1": {
+    "oof_auc": 0.9223169190668674,
+    "fold_auc": [
+      0.9223447559364413,
+      0.9240420729087486,
+      0.9186122680095907,
+      0.9226580618309231,
+      0.9265034713868125
+    ],
+    "seconds": 1504.0283806459993,
+    "fold_info": [
+      {
+        "epochs": 51,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 49,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 48,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 39,
+        "pseudo_labels": 8000
+      },
+      {
+        "epochs": 31,
+        "pseudo_labels": 8000
+      }
+    ]
+  }
+}
